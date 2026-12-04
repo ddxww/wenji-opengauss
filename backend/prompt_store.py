@@ -282,8 +282,19 @@ def delete_prompt(user_id, prompt_id):
             return {'id': prompt_id, 'deleted': True, 'deleted_at': timestamp(rows, 'deleted_at')}
 
 
-def list_directory(resource, user_id, page, size, keyword):
-    item_table = table(resource)
+def set_favorite(user_id, prompt_id, enabled):
+    sql = f'''UPDATE {table('prompt')}
+              SET favorited_at = CASE WHEN CAST(? AS BOOLEAN)
+                                      THEN COALESCE(favorited_at, CURRENT_TIMESTAMP) ELSE NULL END
+              WHERE user_id = ? AND id = ? AND deleted_at IS NULL RETURNING favorited_at'''
+    with transaction() as db, query(db, sql, (enabled, user_id, prompt_id)) as rows:
+        if not rows.next():
+            raise ResourceNotFound
+        favorited_at = timestamp(rows, 'favorited_at')
+        return {'prompt_id': prompt_id, 'is_favorite': favorited_at is not None, 'favorited_at': favorited_at}
+
+
+def directory_rows(db, resource, source, params):
     prompt_table = table('prompt')
     if resource == 'category':
         fields = 'd.id, d.name'
@@ -292,24 +303,31 @@ def list_directory(resource, user_id, page, size, keyword):
         fields = 'd.id, d.name, d.color'
         references = (f'FROM {table("prompt_tag")} pt JOIN {prompt_table} p ON p.id = pt.prompt_id'
                       ' WHERE pt.tag_id = d.id AND p.user_id = d.user_id')
-    source = f'FROM {item_table} d WHERE d.user_id = ?'
+    sql = f'''SELECT {fields}, (SELECT COUNT(*) {references}) AS referenced_prompt_count,
+                     (SELECT COUNT(*) {references} AND p.deleted_at IS NULL) AS prompt_count
+              {source}'''
+    items = []
+    with query(db, sql, params) as rows:
+        while rows.next():
+            item = {'id': rows.getInt('id'), 'name': rows.getString('name'),
+                    'prompt_count': rows.getLong('prompt_count'),
+                    'referenced_prompt_count': rows.getLong('referenced_prompt_count')}
+            if resource == 'tag':
+                item['color'] = rows.getString('color')
+            items.append(item)
+    return items
+
+
+def list_directory(resource, user_id, page, size, keyword):
+    source = f'FROM {table(resource)} d WHERE d.user_id = ?'
     params = (user_id,)
     if keyword:
         source += ' AND strpos(lower(d.name), lower(?)) > 0'
         params += (keyword,)
     with transaction(snapshot=True) as db:
         total = count(db, f'SELECT COUNT(*) {source}', params)
-        with query(db, f'''SELECT {fields}, (SELECT COUNT(*) {references}) AS referenced_prompt_count,
-                                (SELECT COUNT(*) {references} AND p.deleted_at IS NULL) AS prompt_count
-                          {source} ORDER BY d.name, d.id LIMIT ? OFFSET ?''', (*params, size, (page - 1) * size)) as rows:
-            items = []
-            while rows.next():
-                item = {'id': rows.getInt('id'), 'name': rows.getString('name'),
-                        'prompt_count': rows.getLong('prompt_count'),
-                        'referenced_prompt_count': rows.getLong('referenced_prompt_count')}
-                if resource == 'tag':
-                    item['color'] = rows.getString('color')
-                items.append(item)
+        items = directory_rows(db, resource, source + ' ORDER BY d.name, d.id LIMIT ? OFFSET ?',
+                               (*params, size, (page - 1) * size))
     return {'items': items, 'page': page, 'page_size': size, 'total': total}
 
 
@@ -328,3 +346,28 @@ def create_directory(resource, user_id, name, color):
     if resource == 'tag':
         result['color'] = color
     return result
+
+
+def update_directory(resource, user_id, item_id, values):
+    assignments = ', '.join(f'{field} = ?' for field in values)
+    with transaction() as db:
+        changed = execute(db, f'UPDATE {table(resource)} SET {assignments} WHERE user_id = ? AND id = ?',
+                          (*values.values(), user_id, item_id))
+        if not changed:
+            raise ResourceNotFound
+        return directory_rows(db, resource, f'FROM {table(resource)} d WHERE d.user_id = ? AND d.id = ?',
+                              (user_id, item_id))[0]
+
+
+def delete_directory(resource, user_id, item_id):
+    with transaction() as db:
+        if resource == 'category':
+            check_category(db, user_id, item_id, lock=True)
+            execute(db, f'UPDATE {table("prompt")} SET category_id = NULL WHERE user_id = ? AND category_id = ?',
+                    (user_id, item_id))
+        else:
+            check_tags(db, user_id, [item_id], lock=True)
+            execute(db, f'DELETE FROM {table("prompt_tag")} WHERE tag_id = ?', (item_id,))
+        if not execute(db, f'DELETE FROM {table(resource)} WHERE user_id = ? AND id = ?', (user_id, item_id)):
+            raise ResourceNotFound
+        return {'id': item_id, 'deleted': True}

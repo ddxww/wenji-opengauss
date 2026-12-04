@@ -1,4 +1,8 @@
-from .jdbc import business_query, transaction
+from functools import lru_cache
+from pathlib import Path
+
+from .db import database_schema
+from .jdbc import business_query, query, transaction
 
 
 OVERVIEW_COUNTS = (
@@ -13,6 +17,26 @@ def overview(user_id):
         coverage = rows.getString('coverage_percent')
         return {**{name: rows.getLong(name) for name in OVERVIEW_COUNTS},
                 'coverage_percent': float(coverage) if coverage is not None else None}
+
+
+@lru_cache(maxsize=1)
+def prompt_statistics():
+    path = Path(__file__).resolve().parents[1] / 'sql' / 'queries' / 'prompt_stats.sql'
+    sql = '\n'.join(line for line in path.read_text(encoding='utf-8').splitlines() if not line.startswith('--'))
+    category, tag = (statement.strip() for statement in sql.split(';') if statement.strip())
+    return {'category': category, 'tag': tag}
+
+
+def prompt_distribution(user_id, resource):
+    id_field, name_field = f'{resource}_id', f'{resource}_name'
+    sql = prompt_statistics()[resource].replace('public.', f'"{database_schema()}".')
+    items = []
+    with transaction() as db, query(db, sql, (user_id,)) as rows:
+        while rows.next():
+            item_id = rows.getInt(id_field)
+            items.append({id_field: None if rows.wasNull() else item_id,
+                          name_field: rows.getString(name_field), 'prompt_count': rows.getLong('prompt_count')})
+    return {'items': items}
 
 
 def models(user_id):

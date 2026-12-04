@@ -48,13 +48,13 @@ npm run dev
 
 保持到云端 `127.0.0.1:26000` 的 SSH 隧道打开。若隧道在 Windows 监听 `12600`，本地 `backend/.env` 的 `WENJI_DB_HOST` 填 `127.0.0.1`，`WENJI_DB_PORT` 填 `12600`，`WENJI_DB_NAME` 填 `wenji`。运行完整流程需要能读写该库的数据库账号。仅在本机 HTTP 联调时，把 `WENJI_COOKIE_SECURE` 设为 `0`。
 
-在仓库根目录启动本机 Flask，Vite 的 `WENJI_API_TARGET` 设为 `http://127.0.0.1:5000` 后重启前端。先用 `python -m backend.check_db` 验证数据库连接，再按 [SQL 执行说明](../sql/README.md) 核对 `generation_result`。对已初始化的测试库可运行 `python -m backend.smoke_prompts --extended`，覆盖历史版本恢复、模型和结果操作、统计与账号隔离。实际使用虚拟环境时，将 `python` 换成该环境的解释器。
+在仓库根目录启动本机 Flask，Vite 的 `WENJI_API_TARGET` 设为 `http://127.0.0.1:5000` 后重启前端。先用 `python -m backend.check_db` 验证数据库连接，再核对 [生成记录表结构](../sql/03_generation_results.sql)。在已建 01、02 两组表的测试库运行 `python -m backend.smoke_prompts`，验证目录编辑和删除、星标以及分类和标签统计。也已建 03 表时可加 `--extended`，覆盖历史版本恢复、模型和结果操作等。实际使用虚拟环境时，将 `python` 换成该环境的解释器。
 
 ## F01 账号接口
 
 后端实现了接口规范 1.2.0 的 `/api/v1/auth/csrf`、`register`、`login`、`me`、`logout`。注册保存密码哈希，并在同一事务为该账号建立两个演示模型。测试账号在网页注册，数据库账号由后端使用。
 
-首次部署按 `sql/README.md` 初始化账号和模型两张表。使用专用的 `WENJI_SECRET_KEY`，可通过 `python -c 'import secrets; print(secrets.token_hex(32))'` 在服务器生成并保存到 `backend/.env`。各后端进程使用同一个密钥。公网账号联调用 HTTPS，保留 `WENJI_COOKIE_SECURE=1`。
+首次部署使用 [账号和模型建表脚本](../sql/01_auth_tables.sql)。使用专用的 `WENJI_SECRET_KEY`，可通过 `python -c 'import secrets; print(secrets.token_hex(32))'` 在服务器生成并保存到 `backend/.env`。各后端进程使用同一个密钥。公网账号联调用 HTTPS，保留 `WENJI_COOKIE_SECURE=1`。
 
 在已经安装依赖、配置 JDBC 和数据库连接的项目根目录运行：
 

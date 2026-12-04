@@ -6,6 +6,84 @@ from .app import create_app
 from .jdbc import count, execute, table, transaction
 
 
+def check_directory_stats_and_favorites(call, client, other, headers, other_headers, tagged, category, tag):
+    prompt_id, category_id, tag_id = tagged['id'], category['id'], tag['id']
+    prompt_path = f'/prompts/{prompt_id}'
+    category_path, tag_path = f'/categories/{category_id}', f'/tags/{tag_id}'
+    favorite_path = prompt_path + '/favorite'
+    favorite = {'is_favorite': True}
+    before = call(client, 'GET', prompt_path, 200)
+    call(client, 'PUT', favorite_path, 400, 'CSRF_INVALID', json=favorite)
+    call(client, 'PUT', favorite_path, 400, 'VALIDATION_ERROR', json={'is_favorite': 'true'}, headers=headers)
+    call(other, 'PUT', favorite_path, 404, 'RESOURCE_NOT_FOUND', json=favorite, headers=other_headers)
+    starred = call(client, 'PUT', favorite_path, 200, json=favorite, headers=headers)
+    assert starred['prompt_id'] == prompt_id and starred['is_favorite'] and starred['favorited_at'] is not None
+    assert call(client, 'PUT', favorite_path, 200, json=favorite, headers=headers) == starred
+    updated = call(client, 'GET', prompt_path, 200)
+    assert updated['favorited_at'] == starred['favorited_at'] and updated['updated_at'] == before['updated_at']
+    assert call(client, 'GET', '/prompts?is_favorite=true', 200)['total'] >= 1
+
+    cleared = {'prompt_id': prompt_id, 'is_favorite': False, 'favorited_at': None}
+    assert call(client, 'PUT', favorite_path, 200, json={'is_favorite': False}, headers=headers) == cleared
+    updated = call(client, 'GET', prompt_path, 200)
+    assert updated['favorited_at'] is None and updated['updated_at'] == before['updated_at']
+    assert updated['current_version'] == before['current_version']
+
+    empty_category = call(client, 'POST', '/categories', 201, json={'name': '零使用分类'}, headers=headers)
+    call(other, 'POST', '/categories', 201, json={'name': '他人分类'}, headers=other_headers)
+    call(other, 'PATCH', category_path, 404, 'RESOURCE_NOT_FOUND', json={'name': '改名'}, headers=other_headers)
+    call(other, 'DELETE', tag_path, 404, 'RESOURCE_NOT_FOUND', headers=other_headers)
+    call(client, 'PATCH', category_path, 409, 'NAME_CONFLICT', json={'name': empty_category['name']}, headers=headers)
+    renamed = call(client, 'PATCH', category_path, 200, json={'name': '分类已改名'}, headers=headers)
+    assert renamed['id'] == category_id and renamed['name'] == '分类已改名'
+    renamed = call(client, 'PATCH', tag_path, 200, json={'name': '标签已改名'}, headers=headers)
+    assert renamed['id'] == tag_id and renamed['name'] == '标签已改名' and renamed['color'] == tag['color']
+    recolored = call(client, 'PATCH', tag_path, 200, json={'color': '#059669'}, headers=headers)
+    assert recolored['name'] == renamed['name'] and recolored['color'] == '#059669'
+
+    extra_tags = [call(client, 'POST', '/tags', 201, json={'name': f'排行测试 {n}'}, headers=headers)
+                  for n in range(11)]
+    tag_ids = [tag_id, *(item['id'] for item in extra_tags)]
+    call(client, 'POST', '/tags', 201, json={'name': '零使用标签'}, headers=headers)
+    call(client, 'PATCH', prompt_path, 200, json={'tag_ids': tag_ids}, headers=headers)
+    removed = call(client, 'POST', '/prompts', 201, headers=headers,
+                   json={'title': '验证删除关联', 'content': '保留正文', 'category_id': category_id, 'tag_ids': [tag_id]})
+    call(client, 'DELETE', f'/prompts/{removed["id"]}', 200, headers=headers)
+    call(client, 'PUT', f'/prompts/{removed["id"]}/favorite', 404, 'RESOURCE_NOT_FOUND', json=favorite, headers=headers)
+    current = call(client, 'GET', prompt_path, 200)
+    assert current['category']['name'] == '分类已改名'
+    assert any(item['id'] == tag_id and item['name'] == '标签已改名' and item['color'] == '#059669'
+               for item in current['tags'])
+    categories = call(client, 'GET', '/stats/categories', 200)['items']
+    expected = {category_id, empty_category['id'], None}
+    assert {item['category_id'] for item in categories} == expected
+    category_counts = {item['category_id']: item['prompt_count'] for item in categories}
+    assert category_counts[category_id] == call(client, 'GET', f'/prompts?category_id={category_id}', 200)['total']
+    assert category_counts[empty_category['id']] == 0 and categories[-1]['category_id'] is None
+    assert categories[-1]['category_name'] == '未分类'
+    ranked = call(client, 'GET', '/stats/tags', 200)['items']
+    assert len(ranked) == 10
+    ranked_pairs = [(item['tag_id'], item['prompt_count']) for item in ranked]
+    tag_counts = call(client, 'GET', '/tags', 200)['items']
+    assert [item['prompt_count'] for item in tag_counts if item['id'] in tag_ids[1:]] == [1] * len(extra_tags)
+    active_tags = [(item['id'], item['prompt_count']) for item in tag_counts if item['prompt_count']]
+    assert ranked_pairs == sorted(active_tags, key=lambda item: (-item[1], item[0]))[:10]
+    assert call(other, 'GET', '/stats/tags', 200)['items'] == []
+    assert not ({item['category_id'] for item in call(other, 'GET', '/stats/categories', 200)['items']} & (expected - {None}))
+
+    assert call(client, 'DELETE', category_path, 200, headers=headers) == {'id': category_id, 'deleted': True}
+    assert call(client, 'DELETE', tag_path, 200, headers=headers) == {'id': tag_id, 'deleted': True}
+    call(client, 'DELETE', tag_path, 404, 'RESOURCE_NOT_FOUND', headers=headers)
+    current = call(client, 'GET', prompt_path, 200)
+    assert current['category'] is None and {item['id'] for item in current['tags']} == set(tag_ids[1:])
+    assert current['current_version'] == before['current_version']
+    with transaction() as db:
+        assert count(db, f'SELECT COUNT(*) FROM {table("prompt")} WHERE id = ? AND category_id IS NULL',
+                     (removed['id'],)) == 1
+        assert count(db, f'SELECT COUNT(*) FROM {table("prompt_tag")} WHERE tag_id = ?', (tag_id,)) == 0
+        assert count(db, f'SELECT COUNT(*) FROM {table("prompt_version")} WHERE prompt_id = ?', (removed['id'],)) == 1
+
+
 def main(*, extended=False):
     app = create_app({'TESTING': True, 'SECRET_KEY': token_hex(32), 'SESSION_COOKIE_SECURE': True})
     base = 'https://localhost'
@@ -93,8 +171,8 @@ def main(*, extended=False):
                 assert call(client, 'GET', '/prompts?uncategorized=true', 200)['total'] == 1
                 assert call(client, 'GET', search + '&is_favorite=true', 200)['total'] == 0
                 assert call(client, 'GET', search + '&is_favorite=false', 200)['total'] == 7
-                with transaction() as db:
-                    execute(db, f'UPDATE {table("prompt")} SET favorited_at = CURRENT_TIMESTAMP WHERE id = ?', (record['id'],))
+                call(client, 'PUT', f'/prompts/{record["id"]}/favorite', 200,
+                     json={'is_favorite': True}, headers=headers)
                 starred = call(client, 'GET', search + '&is_favorite=true', 200)
                 assert starred['total'] == 1 and starred['items'][0]['id'] == record['id']
                 assert call(client, 'GET', search + '&is_favorite=false', 200)['total'] == 6
@@ -248,6 +326,7 @@ def main(*, extended=False):
             assert call(client, 'GET', '/prompts', 200)['total'] == (8 if extended else 1)
             with transaction() as db:
                 assert count(db, f'SELECT COUNT(*) FROM {table("prompt_version")} WHERE prompt_id = ?', (prompt_id,)) == 2
+            check_directory_stats_and_favorites(call, client, other, headers, other_headers, tagged, category, tag)
     finally:
         if users:
             with transaction() as db:
@@ -262,6 +341,7 @@ def main(*, extended=False):
                         execute(db, f'DELETE FROM {table(resource)} WHERE user_id = ?', (user_id,))
                     execute(db, f'DELETE FROM {table("app_user")} WHERE id = ?', (user_id,))
     print(json.dumps({'create_list_detail': 'passed', 'category_and_tag': 'passed', 'ownership': 'passed',
+                      'favorite_updated_at_unchanged': 'passed', 'category_distribution_and_tag_top_10': 'passed',
                       'metadata_and_v2': 'passed', 'rollback_and_conflict': 'passed', 'soft_delete': 'passed',
                       'test_accounts_removed': len(users), **({'extended': evidence} if extended else {})}, ensure_ascii=False))
 

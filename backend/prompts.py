@@ -87,8 +87,8 @@ def result_content_required(_):
 @prompts.errorhandler(jpype.JException)
 def database_error(error):
     state = getattr(error, 'getSQLState', lambda: None)() or ''
-    if state == '23505' and request.endpoint in ('prompts.create_category', 'prompts.create_tag',
-                                                'prompts.create_model', 'prompts.edit_model'):
+    if state == '23505' and request.endpoint in ('prompts.create_category', 'prompts.create_tag', 'prompts.create_model',
+                                                'prompts.edit_category', 'prompts.edit_tag', 'prompts.edit_model'):
         return failure('NAME_CONFLICT', '该名称已被使用', 409)
     if state == '23503' and request.endpoint == 'prompts.delete_model':
         return model_referenced(error)
@@ -270,19 +270,45 @@ def delete_prompt(prompt_id):
     return success(prompt_store.delete_prompt(g.user_id, prompt_id))
 
 
+@prompts.put('/prompts/<int:prompt_id>/favorite')
+def set_favorite(prompt_id):
+    check_prompt_id(prompt_id)
+    body = json_body({'is_favorite'})
+    if type(body.get('is_favorite')) is not bool:
+        raise InvalidField('is_favorite', '须为布尔值')
+    return success(prompt_store.set_favorite(g.user_id, prompt_id, body['is_favorite']))
+
+
 def list_directory(resource):
     _, page, size, keyword = list_args(20)
     return success(prompt_store.list_directory(resource, g.user_id, page, size, keyword))
 
 
-def create_directory(resource):
+def directory_values(resource, *, create):
     is_tag = resource == 'tag'
     body = json_body({'name', 'color'} if is_tag else {'name'})
-    name = text_value(body.get('name'), 'name', 30 if is_tag else 40, required=True, trim=True)
-    color = body.get('color', COLORS[0]) if is_tag else None
-    if is_tag and color not in COLORS:
+    if create or 'name' in body:
+        body['name'] = text_value(body.get('name'), 'name', 30 if is_tag else 40, required=True, trim=True)
+    if create and is_tag:
+        body.setdefault('color', COLORS[0])
+    if 'color' in body and body['color'] not in COLORS:
         raise InvalidField('color', '不支持的标签颜色')
-    return success(prompt_store.create_directory(resource, g.user_id, name, color), 201)
+    return body
+
+
+def create_directory(resource):
+    values = directory_values(resource, create=True)
+    return success(prompt_store.create_directory(resource, g.user_id, values['name'], values.get('color')), 201)
+
+
+def edit_directory(resource, item_id):
+    check_prompt_id(item_id)
+    return success(prompt_store.update_directory(resource, g.user_id, item_id, directory_values(resource, create=False)))
+
+
+def delete_directory(resource, item_id):
+    check_prompt_id(item_id)
+    return success(prompt_store.delete_directory(resource, g.user_id, item_id))
 
 
 @prompts.get('/categories')
@@ -295,6 +321,16 @@ def create_category():
     return create_directory('category')
 
 
+@prompts.patch('/categories/<int:category_id>')
+def edit_category(category_id):
+    return edit_directory('category', category_id)
+
+
+@prompts.delete('/categories/<int:category_id>')
+def delete_category(category_id):
+    return delete_directory('category', category_id)
+
+
 @prompts.get('/tags')
 def list_tags():
     return list_directory('tag')
@@ -303,6 +339,16 @@ def list_tags():
 @prompts.post('/tags')
 def create_tag():
     return create_directory('tag')
+
+
+@prompts.patch('/tags/<int:tag_id>')
+def edit_tag(tag_id):
+    return edit_directory('tag', tag_id)
+
+
+@prompts.delete('/tags/<int:tag_id>')
+def delete_tag(tag_id):
+    return delete_directory('tag', tag_id)
 
 
 def model_values(*, create):
@@ -426,6 +472,18 @@ def delete_result(result_id):
 @prompts.get('/stats/overview')
 def stats_overview():
     return success(stats_store.overview(g.user_id))
+
+
+@prompts.get('/stats/categories')
+def stats_categories():
+    check_keys(request.args, set())
+    return success(stats_store.prompt_distribution(g.user_id, 'category'))
+
+
+@prompts.get('/stats/tags')
+def stats_tags():
+    check_keys(request.args, set())
+    return success(stats_store.prompt_distribution(g.user_id, 'tag'))
 
 
 @prompts.get('/stats/models')
