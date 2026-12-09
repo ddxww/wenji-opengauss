@@ -19,7 +19,7 @@ const picked = computed(() => model.value.map(id => tagsById.value.get(id) ?? { 
 const options = computed(() => Array.from(tagsById.value.values(), tag => ({
   value: tag.id,
   label: tag.name,
-  color: tag.color,
+  tag: true,
   disabled: atLimit.value && !model.value.includes(tag.id),
 })))
 
@@ -47,7 +47,7 @@ function remove(id) {
     />
     <ul v-if="picked.length" class="picked-tags" aria-label="已选标签">
       <li v-for="tag in picked" :key="tag.id" class="picked-tag">
-        <span v-if="tag.color" class="tag-dot" :style="{ background: tag.color }"></span>
+        <span class="tag-dot" aria-hidden="true"></span>
         <span class="picked-name">{{ tag.name }}</span>
         <button type="button" :aria-label="'移除标签 ' + tag.name" :disabled="disabled" @click="remove(tag.id)">
           <Icon name="close" :size="14" />

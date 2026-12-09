@@ -104,7 +104,7 @@ export const wenjiApi = {
     csrfToken = data.csrf_token
     return data
   },
-  listPrompts: (params = {}) => http.get('/prompts', { params: promptParams(params) }),
+  listPrompts: (params = {}, { signal } = {}) => http.get('/prompts', { params: promptParams(params), signal }),
   getPrompt: (id) => http.get(`/prompts/${id}`),
   createPrompt: (data) => http.post('/prompts', data),
   updatePrompt: (id, data) => http.patch(`/prompts/${id}`, data),

@@ -5,7 +5,7 @@ import Icon from '../components/Icon.vue'
 import Dropdown from '../components/Dropdown.vue'
 import LoadState from '../components/LoadState.vue'
 import Modal from '../components/Modal.vue'
-import { allPages, colors, message } from './data.js'
+import { allPages, message } from './data.js'
 
 const props = defineProps({ kind: { type: String, required: true }, compact: Boolean })
 const emit = defineEmits(['notify', 'changed'])
@@ -21,7 +21,6 @@ const statusOptions = [
   { value: 'on', label: '已启用' },
   { value: 'off', label: '已停用' },
 ]
-const colorOptions = colors.map(color => ({ value: color, label: color, color }))
 const loading = ref(true)
 const error = ref('')
 const saving = ref(false)
@@ -46,7 +45,7 @@ async function load() {
 }
 
 function edit(item) {
-  editor.value = { id: item?.id, name: item?.name ?? '', provider: item?.provider ?? '', remark: item?.remark ?? '', is_active: item?.is_active ?? true, color: item?.color ?? colors[0], referenced: Boolean(item?.referenced_result_count) }
+  editor.value = { id: item?.id, name: item?.name ?? '', provider: item?.provider ?? '', remark: item?.remark ?? '', is_active: item?.is_active ?? true, referenced: Boolean(item?.referenced_result_count) }
   formError.value = ''
 }
 
@@ -79,7 +78,6 @@ function save() {
     payload.remark = item.remark
     payload.is_active = item.is_active
   }
-  if (tags) payload.color = item.color
   const action = item.id ? () => api.update(item.id, payload) : () => api.create(payload)
   perform(action, label + (item.id ? '已保存' : '已添加'), { revealTag: tags && !item.id })
 }
@@ -128,7 +126,7 @@ onMounted(load)
         <ul class="directory-list">
           <li v-for="item in visible" :key="item.id" class="directory-row">
             <div class="directory-item">
-              <span v-if="tags" class="tag-dot" :style="{ background: item.color }" aria-hidden="true"></span>
+              <span v-if="tags" class="tag-dot" aria-hidden="true"></span>
               <span class="directory-name">{{ item.name }}</span>
               <small>{{ item.prompt_count }} 条</small>
             </div>
@@ -151,7 +149,6 @@ onMounted(load)
           <label>备注<textarea v-model="editor.remark" maxlength="1000" rows="3" placeholder="适用任务或其他说明" /></label>
           <label class="checkbox-label"><input v-model="editor.is_active" type="checkbox" />{{ editor.id ? '启用模型' : '创建后立即启用' }}</label>
         </template>
-        <Dropdown v-if="tags" v-model="editor.color" :options="colorOptions" label="颜色" field />
         <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
       </div>
       <div class="modal-actions"><button type="button" :disabled="saving" @click="editor = null">取消</button><button type="submit" :disabled="saving">{{ saving ? '正在保存…' : editor.id ? '保存修改' : models ? '添加模型' : '添加' + label }}</button></div>

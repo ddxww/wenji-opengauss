@@ -30,7 +30,7 @@ const categoryOptions = computed(() => [
   ...props.categories.map(item => ({ value: item.id, label: item.name })),
 ])
 const tagOptions = computed(() => [
-  ...props.tags.map(tag => ({ value: tag.id, label: tag.name, color: tag.color })),
+  ...props.tags.map(tag => ({ value: tag.id, label: tag.name, tag: true })),
   { action: 'tags', label: '管理标签' },
 ])
 const tab = ref('正文')
