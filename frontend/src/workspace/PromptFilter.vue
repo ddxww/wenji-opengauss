@@ -3,11 +3,10 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { wenjiApi } from '../api/api.js'
 import Dropdown from '../components/Dropdown.vue'
 
-const promptId = defineModel({ type: [Number, String], required: true })
+const selectedPrompt = defineModel('selectedPrompt', { type: Object, default: null })
 const allPrompts = { value: '', label: '全部提示词' }
 const pageSize = 20
 const rows = ref([])
-const selectedLabel = ref('')
 const page = ref(0)
 const hasMore = ref(false)
 const loading = ref(false)
@@ -64,8 +63,8 @@ async function loadNextPage() {
 }
 
 function choose(value) {
-  selectedLabel.value = rows.value.find(option => option.value === value)?.label ?? ''
-  promptId.value = value
+  const option = rows.value.find(option => option.value === value)
+  selectedPrompt.value = option ? { id: option.value, title: option.label } : null
 }
 
 function loadMore() {
@@ -77,9 +76,9 @@ onBeforeUnmount(cancelSearch)
 
 <template>
   <Dropdown
-    :model-value="promptId"
+    :model-value="selectedPrompt?.id ?? ''"
     :options="options"
-    :placeholder="selectedLabel || allPrompts.label"
+    :placeholder="selectedPrompt?.title || allPrompts.label"
     label="关联提示词"
     search-placeholder="搜索提示词关键词"
     remote-search

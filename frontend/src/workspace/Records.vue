@@ -17,7 +17,8 @@ const emit = defineEmits(['navigate', 'notify', 'changed', 'processed'])
 const page = ref(1)
 const size = 12
 const query = ref('')
-const promptId = ref('')
+const selectedPrompt = ref(null)
+const promptId = computed(() => selectedPrompt.value?.id ?? '')
 const modelId = ref('')
 const period = ref({ start: '', end: '' })
 const generationTimeLabel = useId()
@@ -288,7 +289,7 @@ async function copy(text, label) {
     <section v-if="!prompt" class="toolbar records-toolbar">
       <label class="search-box"><Icon name="search" /><input v-model="query" maxlength="100" placeholder="搜索结果标题、输入或输出..." aria-label="搜索生成记录" /></label>
       <div class="tools">
-        <PromptFilter v-model="promptId" />
+        <PromptFilter v-model:selected-prompt="selectedPrompt" />
         <Dropdown v-model="modelId" :options="[{ value: '', label: '全部模型' }, ...modelChoices]" label="模型" />
         <DatePicker v-model="period" label="生成时间" range />
       </div>
