@@ -14,20 +14,25 @@ const props = defineProps({
   disabled: Boolean,
   heading: String,
   searchPlaceholder: String,
+  remoteSearch: Boolean,
   emptyText: { type: String, default: '没有匹配的选项' },
   descriptionId: String,
   invalid: Boolean,
 })
 const model = defineModel()
-const emit = defineEmits(['action'])
+const emit = defineEmits(['action', 'search'])
 const id = useId()
 const root = ref(null)
 const trigger = ref(null)
 const menu = ref(null)
-const { open, show: showPanel, close, closeOutside, position, focusTrigger } = useAnchoredPopover(root, trigger, menu)
+const optionsList = ref(null)
+const { open, show: showPanel, close, closeOutside, position, focusTrigger } = useAnchoredPopover(
+  root, trigger, menu, () => props.remoteSearch ? optionsList.value : null,
+)
 const searchInput = ref(null)
 const query = ref('')
 const visibleOptions = computed(() => {
+  if (props.remoteSearch) return props.options
   const term = query.value.trim().toLowerCase()
   return term ? props.options.filter(option => option.label.toLowerCase().includes(term)) : props.options
 })
@@ -113,6 +118,11 @@ function onKeydown(event) {
 
 watch(() => props.disabled, disabled => { if (disabled) close() })
 watch([visibleOptions, model], position, { flush: 'post' })
+watch([open, query], ([isOpen, term]) => {
+  if (!props.remoteSearch) return
+  if (isOpen) optionsList.value.scrollTop = 0
+  emit('search', isOpen ? term.trim() : null)
+})
 </script>
 
 <template>
@@ -133,17 +143,17 @@ watch([visibleOptions, model], position, { flush: 'post' })
       @click="open ? close(true) : show()"
     >
       <Icon v-if="icon" :name="icon" :size="iconOnly ? 19 : 17" />
-      <span v-if="!iconOnly" class="dropdown-value">{{ placeholder || options.find(selected)?.label || '请选择' }}</span>
+      <span v-if="!iconOnly" class="dropdown-value" :title="remoteSearch ? placeholder : undefined">{{ placeholder || options.find(selected)?.label || '请选择' }}</span>
       <Icon v-if="!iconOnly" name="chevron" :size="14" />
     </button>
-    <div :id="id + '-menu'" ref="menu" class="anchored-popover select-menu" popover="manual" :role="searchPlaceholder ? 'dialog' : 'menu'" :aria-label="label">
+    <div :id="id + '-menu'" ref="menu" class="anchored-popover select-menu" :class="{ 'remote-select-menu': remoteSearch }" popover="manual" :role="searchPlaceholder ? 'dialog' : 'menu'" :aria-label="label">
       <p v-if="heading" class="menu-heading">{{ heading }}</p>
       <div v-if="searchPlaceholder" class="select-search">
         <Icon name="search" :size="16" />
-        <input ref="searchInput" v-model="query" type="search" :placeholder="searchPlaceholder" :aria-label="searchPlaceholder" autocomplete="off" />
+        <input ref="searchInput" v-model="query" type="search" :maxlength="remoteSearch ? 100 : undefined" :placeholder="searchPlaceholder" :aria-label="searchPlaceholder" autocomplete="off" />
       </div>
       <p v-if="searchPlaceholder && !visibleOptions.length" class="menu-empty" role="status">{{ emptyText }}</p>
-      <div :role="searchPlaceholder ? 'group' : 'presentation'" :aria-label="searchPlaceholder ? '选项' : undefined">
+      <div ref="optionsList" class="select-options" :role="searchPlaceholder ? 'group' : 'presentation'" :aria-label="searchPlaceholder ? '选项' : undefined">
         <button
           v-for="option in visibleOptions"
           :key="option.action ?? option.value"
@@ -157,11 +167,12 @@ watch([visibleOptions, model], position, { flush: 'post' })
           :title="option.label"
           @click="choose(option)"
         >
-          <span v-if="option.color" class="tag-dot" :style="{ background: option.color }"></span>
+          <span v-if="option.tag" class="tag-dot" aria-hidden="true"></span>
           <span class="dropdown-value">{{ option.label }}</span>
           <Icon v-if="!option.action && selected(option)" name="check" :size="14" />
         </button>
       </div>
+      <slot name="footer" />
     </div>
   </div>
 </template>
@@ -213,6 +224,37 @@ watch([visibleOptions, model], position, { flush: 'post' })
   max-inline-size: min(max(20rem, var(--trigger-width, 0px)), calc(100vw - 2 * var(--dropdown-gutter)));
   padding: 7.5px 0;
   border-radius: 15px;
+}
+
+.remote-select-menu {
+  min-inline-size: min(max(15rem, var(--trigger-width, 0px)), calc(100vw - 2 * var(--dropdown-gutter)));
+  --popover-max-height: 320px;
+  max-block-size: min(var(--popover-max-height), var(--available-height, var(--popover-max-height)));
+  overflow: hidden;
+}
+
+.remote-select-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.remote-select-menu > :not(.select-options) { flex: none; }
+.remote-select-menu .select-search { position: static; }
+
+.remote-select-menu .select-options {
+  min-height: 0;
+  min-width: 0;
+  margin-inline: 8px;
+  padding-block-end: 6px;
+  padding-inline-end: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.remote-select-menu .select-options button {
+  padding-inline: 8px;
+  border-radius: 8px;
 }
 
 .select-menu button {

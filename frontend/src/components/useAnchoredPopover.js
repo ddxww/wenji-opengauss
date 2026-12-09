@@ -1,17 +1,19 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 
-export function useAnchoredPopover(root, trigger, panel) {
+export function useAnchoredPopover(root, trigger, panel, getScrollArea) {
   const open = ref(false)
 
   function focusTrigger() {
     trigger.value?.focus({ preventScroll: true })
   }
 
-  function position() {
+  function position(event) {
     if (!open.value) return
 
-    const button = trigger.value.getBoundingClientRect()
     const surface = panel.value
+    const scrollArea = getScrollArea?.()
+    if (scrollArea && event?.type === 'scroll' && event.target === scrollArea) return
+    const button = trigger.value.getBoundingClientRect()
     const { clientWidth, clientHeight } = document.documentElement
     const styles = getComputedStyle(surface)
     const gap = parseFloat(styles.getPropertyValue('--dropdown-gap'))
@@ -20,7 +22,13 @@ export function useAnchoredPopover(root, trigger, panel) {
     const above = button.top - gap - gutter
 
     surface.style.setProperty('--trigger-width', button.width + 'px')
-    const flip = below < surface.scrollHeight + surface.offsetHeight - surface.clientHeight && above > below
+    const desiredHeight = scrollArea
+      ? Math.min(
+        parseFloat(styles.getPropertyValue('--popover-max-height')),
+        surface.offsetHeight + scrollArea.scrollHeight - scrollArea.clientHeight,
+      )
+      : surface.scrollHeight + surface.offsetHeight - surface.clientHeight
+    const flip = below < desiredHeight && above > below
     surface.style.setProperty('--available-height', Math.max(0, flip ? above : below) + 'px')
     const left = Math.max(gutter, Math.min(button.right - surface.offsetWidth, clientWidth - gutter - surface.offsetWidth))
     const top = flip ? button.top - gap - surface.offsetHeight : button.bottom + gap

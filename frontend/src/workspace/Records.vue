@@ -9,6 +9,7 @@ import LoadState from '../components/LoadState.vue'
 import Pagination from '../components/Pagination.vue'
 import OutputText from '../components/OutputText.vue'
 import RecordMenu from '../components/RecordMenu.vue'
+import PromptFilter from './PromptFilter.vue'
 import { allPages, dateLabel, message, ratingLabel } from './data.js'
 
 const props = defineProps({ id: Number, prompt: Object, revision: Number, formOnly: Boolean, entryVersion: Object })
@@ -16,7 +17,8 @@ const emit = defineEmits(['navigate', 'notify', 'changed', 'processed'])
 const page = ref(1)
 const size = 12
 const query = ref('')
-const promptId = ref('')
+const selectedPrompt = ref(null)
+const promptId = computed(() => selectedPrompt.value?.id ?? '')
 const modelId = ref('')
 const period = ref({ start: '', end: '' })
 const generationTimeLabel = useId()
@@ -104,9 +106,16 @@ async function loadChoices() {
   }
 }
 
-if (!props.formOnly && !props.prompt && !props.id) {
-  loadChoices().then(() => { optionError.value = choicesError.value })
+async function loadFilterModels() {
+  optionError.value = ''
+  try {
+    modelOptions.value = await allPages(wenjiApi.models.list)
+  } catch (failure) {
+    optionError.value = message(failure)
+  }
 }
+
+if (!props.formOnly && !props.prompt && !props.id) loadFilterModels()
 
 watch(() => editor.value?.prompt_id, async (id, _, onCleanup) => {
   let active = true
@@ -280,12 +289,12 @@ async function copy(text, label) {
     <section v-if="!prompt" class="toolbar records-toolbar">
       <label class="search-box"><Icon name="search" /><input v-model="query" maxlength="100" placeholder="搜索结果标题、输入或输出..." aria-label="搜索生成记录" /></label>
       <div class="tools">
-        <Dropdown v-model="promptId" :options="[{ value: '', label: '全部提示词' }, ...promptChoices]" label="关联提示词" />
+        <PromptFilter v-model:selected-prompt="selectedPrompt" />
         <Dropdown v-model="modelId" :options="[{ value: '', label: '全部模型' }, ...modelChoices]" label="模型" />
         <DatePicker v-model="period" label="生成时间" range />
       </div>
     </section>
-    <p v-if="optionError && !prompt" class="form-error">筛选选项加载失败。<button @click="loadChoices().then(() => { optionError = choicesError })">重试</button></p>
+    <p v-if="optionError && !prompt" class="form-error">模型筛选选项加载失败。<button type="button" @click="loadFilterModels">重试</button></p>
     <div v-if="!prompt" class="result-meta"><span>共 <strong>{{ response?.total ?? '—' }}</strong> 条生成记录</span><span>按最近生成时间排列</span></div>
     <LoadState :loading="loading && !dateError" :error="dateError || error" :empty="!response?.items.length ? '暂无生成记录。' : ''" @retry="revision++">
       <section :class="prompt ? 'detail-records' : 'records-list'">
