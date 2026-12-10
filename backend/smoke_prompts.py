@@ -7,6 +7,7 @@ from .jdbc import count, execute, table, transaction
 
 
 def check_directory_stats_and_favorites(call, client, other, headers, other_headers, tagged, category, tag):
+    # 对照目录、星标和统计接口的返回结果，并查询数据库确认关联数据。
     prompt_id, category_id, tag_id = tagged['id'], category['id'], tag['id']
     prompt_path = f'/prompts/{prompt_id}'
     category_path, tag_path = f'/categories/{category_id}', f'/tags/{tag_id}'
@@ -85,6 +86,7 @@ def check_directory_stats_and_favorites(call, client, other, headers, other_head
 
 
 def main(*, extended=False):
+    # 通过 HTTP 接口验证提示词业务，扩展模式额外覆盖历史版本和生成记录。
     app = create_app({'TESTING': True, 'SECRET_KEY': token_hex(32), 'SESSION_COOKIE_SECURE': True})
     base = 'https://localhost'
     root = '/api/v1'

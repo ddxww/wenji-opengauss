@@ -1,8 +1,4 @@
-from functools import lru_cache
-from pathlib import Path
-
-from .db import database_schema
-from .jdbc import business_query, query, transaction
+from .jdbc import business_query, query, schema_sql, sql_file_statements, transaction
 
 
 OVERVIEW_COUNTS = (
@@ -12,6 +8,7 @@ OVERVIEW_COUNTS = (
 
 
 def overview(user_id):
+    # 读取总览聚合结果，并将数据库返回的覆盖率转换成数值。
     with transaction() as db, business_query(db, 'statistics', 'stats_overview', user_id) as rows:
         rows.next()
         coverage = rows.getString('coverage_percent')
@@ -19,17 +16,10 @@ def overview(user_id):
                 'coverage_percent': float(coverage) if coverage is not None else None}
 
 
-@lru_cache(maxsize=1)
-def prompt_statistics():
-    path = Path(__file__).resolve().parents[1] / 'sql' / 'queries' / 'prompt_stats.sql'
-    sql = '\n'.join(line for line in path.read_text(encoding='utf-8').splitlines() if not line.startswith('--'))
-    category, tag = (statement.strip() for statement in sql.split(';') if statement.strip())
-    return {'category': category, 'tag': tag}
-
-
 def prompt_distribution(user_id, resource):
     id_field, name_field = f'{resource}_id', f'{resource}_name'
-    sql = prompt_statistics()[resource].replace('public.', f'"{database_schema()}".')
+    category, tag = sql_file_statements('prompt_stats.sql')
+    sql = schema_sql({'category': category, 'tag': tag}[resource])
     items = []
     with transaction() as db, query(db, sql, (user_id,)) as rows:
         while rows.next():
@@ -40,6 +30,7 @@ def prompt_distribution(user_id, resource):
 
 
 def models(user_id):
+    # 按模型统计当前有效提示词关联的结果数量。
     items = []
     with transaction() as db, business_query(db, 'statistics', 'stats_models', user_id) as rows:
         while rows.next():
@@ -50,6 +41,7 @@ def models(user_id):
 
 
 def iterations(user_id):
+    # 汇总每条提示词的迭代次数和当前版本号。
     items = []
     with transaction() as db, business_query(db, 'statistics', 'stats_iterations', user_id) as rows:
         while rows.next():

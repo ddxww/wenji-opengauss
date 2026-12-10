@@ -36,6 +36,7 @@ def csrf_serializer():
 
 
 def csrf_token():
+    # 为当前会话生成签名令牌，前端写请求通过请求头带回。
     nonce = session.get('csrf_nonce')
     if nonce is None:
         nonce = token_urlsafe(32)
@@ -62,6 +63,7 @@ def no_cache(response):
 
 
 def check_session(*, require_login):
+    # 从会话读取用户 ID，清理过期会话，并校验写操作的 CSRF 令牌。
     if not current_app.secret_key:
         return failure('INTERNAL_ERROR', '后端会话配置未完成', 500)
 
@@ -90,6 +92,7 @@ def database_error(error):
 
 
 def credentials(*, registration):
+    # 统一校验账号请求，注册时额外验证密码长度和确认密码。
     if request.mimetype != 'application/json':
         return None, failure('UNSUPPORTED_MEDIA_TYPE', '请求体必须为 JSON', 415)
     try:
@@ -128,6 +131,7 @@ def csrf():
 
 @auth.post('/register')
 def register():
+    # 先对密码做哈希，再交给数据层创建账号。
     values, error = credentials(registration=True)
     if error:
         return error
@@ -141,6 +145,7 @@ def register():
 
 @auth.post('/login')
 def login():
+    # 核对密码哈希，登录成功后建立新会话。
     values, error = credentials(registration=False)
     if error:
         return error

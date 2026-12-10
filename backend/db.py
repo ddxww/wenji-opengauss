@@ -26,6 +26,7 @@ def _local_file(name, optional=False):
 
 
 def _driver():
+    # 首次连库时通过 JPype 启动 JVM 并加载 openGauss JDBC 驱动。
     with _jvm_lock:
         if not jpype.isJVMStarted():
             jar = _local_file('WENJI_JDBC_JAR')
@@ -47,6 +48,7 @@ def database_schema():
 
 @contextmanager
 def connect():
+    # 根据配置建立 JDBC 连接，在调用方用完后关闭连接。
     load_local_config()
     host = required_setting('WENJI_DB_HOST')
     user = required_setting('WENJI_DB_USER')

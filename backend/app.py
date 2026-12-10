@@ -14,6 +14,7 @@ from .prompts import prompts
 
 
 def apply_schema(filename):
+    # 在目标库执行仓库里的建表脚本，整份脚本在同一个事务中提交。
     path = Path(__file__).resolve().parents[1] / 'sql' / filename
     try:
         if database_schema() != 'public':
@@ -39,6 +40,7 @@ def apply_schema(filename):
 
 
 def create_app(test_config=None):
+    # 创建 Flask 应用，注册账号和业务蓝图，并统一处理 HTTP 异常。
     load_local_config()
     app = Flask(__name__)
     app.config.from_mapping(

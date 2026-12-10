@@ -28,6 +28,7 @@ class UnsupportedBody(Exception):
 
 @prompts.before_request
 def require_account():
+    # 业务路由统一要求登录，数据层使用 g.user_id 作为查询范围。
     return check_session(require_login=True)
 
 
@@ -105,6 +106,7 @@ def check_keys(fields, allowed):
 
 
 def json_body(allowed):
+    # 校验 JSON 格式和字段范围，业务参数交给各接口继续校验。
     if request.mimetype != 'application/json':
         raise UnsupportedBody
     try:
@@ -204,6 +206,7 @@ def check_prompt_id(prompt_id):
 
 @prompts.get('/prompts')
 def list_prompts():
+    # 校验 URL 查询参数，把筛选条件和值传给提示词数据层。
     args, page, size, keyword = list_args(12, ('category_id', 'uncategorized', 'tag_ids', 'is_favorite', 'sort'))
     category = query_id(args['category_id'], 'category_id') if 'category_id' in args else None
     uncategorized = query_bool(args, 'uncategorized')
@@ -251,6 +254,7 @@ def get_version(prompt_id, version_id):
 
 @prompts.post('/prompts/<int:prompt_id>/versions/<int:version_id>/restore')
 def restore_version(prompt_id, version_id):
+    # 读取客户端提交的基准版本，恢复成功后返回新版本。
     check_prompt_id(prompt_id)
     check_prompt_id(version_id)
     body = json_body({'base_version_no'})
@@ -406,6 +410,7 @@ def datetime_value(value, field):
 
 
 def result_values(*, create):
+    # 将时间、评分及空文本转换为数据层所需的值。
     body = json_body({'version_id', 'model_id', 'title', 'input_text', 'output_text', 'rating', 'remark', 'generated_at'})
     for field in ('version_id', 'model_id'):
         if create or field in body:

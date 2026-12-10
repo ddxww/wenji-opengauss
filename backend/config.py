@@ -8,6 +8,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 
 
 def load_local_config():
+    # 读取后端目录的本地配置，供启动和数据库连接函数使用。
     load_dotenv(BACKEND_DIR / '.env', encoding='utf-8-sig', interpolate=False)
 
 

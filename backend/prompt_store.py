@@ -1,13 +1,26 @@
 from .db import database_schema
-from .jdbc import business_query, count, execute, query, table, timestamp, transaction
+from .jdbc import (
+    business_query, count, execute, query, schema_sql, sql_file_statements, table, timestamp, transaction,
+)
 
 
-SORTS = {
-    'updated_desc': 'p.updated_at DESC, p.id DESC',
-    'updated_asc': 'p.updated_at ASC, p.id ASC',
-    'created_desc': 'p.created_at DESC, p.id DESC',
-    'created_asc': 'p.created_at ASC, p.id ASC',
+SORTS = ('updated_desc', 'updated_asc', 'created_desc', 'created_asc')
+
+# 序号从零开始，对应交接 SQL 文件中语句的排列顺序。
+PROMPT_STATEMENTS = {'create': 0, 'detail': 3, 'tags': 4, 'update': 6, 'delete': 7, 'favorite': 8}
+DIRECTORY_STATEMENTS = {
+    'category': {'list': 0, 'count': 1, 'create': 2, 'update': 3, 'lock': 4, 'unlink': 5, 'delete': 6},
+    'tag': {'list': 7, 'count': 8, 'create': 9, 'update': 10, 'unlink': 12, 'delete': 13,
+            'lock_many': 14, 'clear': 15, 'attach': 16},
 }
+
+
+def prompt_statement(name):
+    return schema_sql(sql_file_statements('prompt_core.sql')[PROMPT_STATEMENTS[name]])
+
+
+def directory_statement(resource, name):
+    return schema_sql(sql_file_statements('prompt_directory.sql')[DIRECTORY_STATEMENTS[resource][name]])
 
 
 class ResourceNotFound(Exception):
@@ -23,40 +36,42 @@ class VersionUnchanged(Exception):
 
 
 def check_category(db, user_id, category_id, *, lock=False):
+    # 按当前用户校验分类归属。写操作可锁住该分类直到事务结束。
     if category_id is None:
         return
-    sql = f'SELECT id FROM {table("category")} WHERE user_id = ? AND id = ?'
-    with query(db, sql + (' FOR UPDATE' if lock else ''), (user_id, category_id)) as rows:
+    sql = directory_statement('category', 'lock')
+    if not lock:
+        sql = sql.removesuffix('\nFOR UPDATE')
+    with query(db, sql, (user_id, category_id)) as rows:
         if not rows.next():
             raise ResourceNotFound
 
 
 def check_tags(db, user_id, tag_ids, *, lock=False):
+    # 核对所有标签的归属。需要加锁时按 ID 顺序取得行锁。
     if not tag_ids:
         return
-    marks = ', '.join('?' for _ in tag_ids)
-    sql = f'SELECT id FROM {table("tag")} WHERE user_id = ? AND id IN ({marks}) ORDER BY id'
-    with query(db, sql + (' FOR UPDATE' if lock else ''), (user_id, *tag_ids)) as rows:
+    sql = directory_statement('tag', 'lock_many')
+    if not lock:
+        sql = sql.removesuffix('\nFOR UPDATE')
+    params = (user_id, ','.join(map(str, tag_ids)))
+    with query(db, sql, params) as rows:
         for _ in tag_ids:
             if not rows.next():
                 raise ResourceNotFound
 
 
-def attach_tags(db, prompt_id, tag_ids):
-    for tag_id in tag_ids:
-        execute(db, f'INSERT INTO {table("prompt_tag")} (prompt_id, tag_id) VALUES (?, ?)', (prompt_id, tag_id))
+def attach_tags(db, user_id, prompt_id, tag_ids):
+    if tag_ids:
+        params = (','.join(map(str, tag_ids)), user_id, prompt_id)
+        if execute(db, directory_statement('tag', 'attach'), params) != len(tag_ids):
+            raise ResourceNotFound
 
 
 def append_version(db, prompt_id, number, content, note):
+    # 把正文和修改说明写入版本表，调用方负责确定版本号。
     execute(db, f'''INSERT INTO {table('prompt_version')} (prompt_id, version_no, content, change_note)
                    VALUES (?, ?, ?, ?)''', (prompt_id, number, content, note))
-
-
-def _prompt_source():
-    return f'''FROM {table('prompt')} p
-         JOIN {table('prompt_version')} v ON v.prompt_id = p.id AND v.version_no = (
-             SELECT MAX(l.version_no) FROM {table('prompt_version')} l WHERE l.prompt_id = p.id
-         )'''
 
 
 def generation_results_available(db):
@@ -65,25 +80,17 @@ def generation_results_available(db):
                       (database_schema(),)))
 
 
-def version_result_count(db):
+def version_result_count(db, version_id_column='v.id'):
+    # 统计版本关联的生成记录数。生成记录表尚未初始化时返回零。
     if generation_results_available(db):
-        return f'(SELECT COUNT(*) FROM {table("generation_result")} r WHERE r.version_id = v.id)'
+        return f'(SELECT COUNT(*) FROM {table("generation_result")} r WHERE r.version_id = {version_id_column})'
     return '0'
 
 
-def _prompt_rows(db, user_id, condition, params, *, detail=False, order='', limit=()):
-    full_fields = ', v.content, v.change_note' if detail else ''
-    version_count = f', {version_result_count(db)} AS result_count' if detail else ''
-
-    sql = f'''SELECT p.id, p.title, p.description, p.created_at, p.updated_at, p.favorited_at,
-                     c.id AS category_id, c.name AS category_name, v.id AS version_id,
-                     v.version_no, v.created_at AS version_created_at,
-                     substring(v.content, 1, 160) AS content_preview{full_fields}{version_count}
-              {_prompt_source()}
-              LEFT JOIN {table('category')} c ON c.id = p.category_id AND c.user_id = p.user_id
-              WHERE {condition}{order}{' LIMIT ? OFFSET ?' if limit else ''}'''
+def _prompt_rows(db, user_id, sql, params, *, detail=False):
+    # 组装提示词和当前版本，再为本批提示词补上标签。
     items = {}
-    with query(db, sql, (*params, *limit)) as rows:
+    with query(db, sql, params) as rows:
         while rows.next():
             prompt_id = rows.getInt('id')
             category_id = rows.getInt('category_id')
@@ -104,13 +111,13 @@ def _prompt_rows(db, user_id, condition, params, *, detail=False, order='', limi
             items[prompt_id] = item
     if items:
         marks = ', '.join('?' for _ in items)
-        sql = f'''SELECT pt.prompt_id, t.id, t.name, t.color FROM {table('prompt_tag')} pt
-                  JOIN {table('tag')} t ON t.id = pt.tag_id
-                  WHERE t.user_id = ? AND pt.prompt_id IN ({marks}) ORDER BY t.name, t.id'''
+        sql = prompt_statement('tags').replace('IN (?)', f'IN ({marks})', 1)
+        # 保持原接口按标签名称、ID排序。
+        sql = sql.replace('ORDER BY relation.prompt_id, tag.id', 'ORDER BY relation.prompt_id, tag.name, tag.id')
         with query(db, sql, (user_id, *items)) as rows:
             while rows.next():
                 items[rows.getInt('prompt_id')]['tags'].append({
-                    'id': rows.getInt('id'), 'name': rows.getString('name'), 'color': rows.getString('color'),
+                    'id': rows.getInt('tag_id'), 'name': rows.getString('name'), 'color': rows.getString('color'),
                 })
     return list(items.values())
 
@@ -119,40 +126,31 @@ ACTIVE_OWNER = 'p.user_id = ? AND p.deleted_at IS NULL'
 
 
 def prompt_detail(db, user_id, prompt_id):
-    items = _prompt_rows(db, user_id, ACTIVE_OWNER + ' AND p.id = ?', (user_id, prompt_id), detail=True)
+    # 接口详情还需要当前版本关联的生成记录数。
+    result_count = version_result_count(db, 'detail.version_id')
+    sql = f'''SELECT detail.*, {result_count} AS result_count
+              FROM ({prompt_statement('detail')}) AS detail'''
+    items = _prompt_rows(db, user_id, sql, (user_id, prompt_id), detail=True)
     if not items:
         raise ResourceNotFound
     return items[0]
 
 
 def list_prompts(user_id, page, size, keyword, category, uncategorized, tags, favorite, sort):
-    where = [ACTIVE_OWNER]
-    params = [user_id]
-    if keyword:
-        where.append('(' + ' OR '.join(f'strpos(lower({field}), lower(?)) > 0'
-                                       for field in ('p.title', 'p.description', 'v.content')) + ')')
-        params.extend([keyword] * 3)
-    if category is not None:
-        where.append('p.category_id = ?')
-        params.append(category)
-    if uncategorized:
-        where.append('p.category_id IS NULL')
-    if favorite is not None:
-        where.append('p.favorited_at IS NOT NULL' if favorite else 'p.favorited_at IS NULL')
-    for tag_id in tags:
-        where.append(f'EXISTS (SELECT 1 FROM {table("prompt_tag")} pt WHERE pt.prompt_id = p.id AND pt.tag_id = ?)')
-        params.append(tag_id)
-    condition = ' AND '.join(where)
+    # 列表和总数查询使用同一组筛选参数，并在同一快照下执行。
+    page_sql, count_sql = map(schema_sql, sql_file_statements('prompt_search.sql'))
+    params = (user_id, keyword, category, uncategorized, favorite, ','.join(map(str, tags)) or None)
+    offset = (page - 1) * size
     with transaction(snapshot=True) as db:
         check_category(db, user_id, category)
         check_tags(db, user_id, tags)
-        total = count(db, f'SELECT COUNT(*) {_prompt_source()} WHERE {condition}', params)
-        items = _prompt_rows(db, user_id, condition, params, order=' ORDER BY ' + SORTS[sort],
-                             limit=(size, (page - 1) * size)) if (page - 1) * size < total else []
+        total = count(db, count_sql, params)
+        items = _prompt_rows(db, user_id, page_sql, (*params, sort, size, offset)) if offset < total else []
     return {'items': items, 'page': page, 'page_size': size, 'total': total}
 
 
 def prompt_versions(user_id, prompt_id, *, version_id=None, page=1, size=20):
+    # 先取最大版本号用于标记当前版本，再按需查询列表或某一版本的完整正文。
     offset = (page - 1) * size
     with transaction(snapshot=True) as db:
         source = f'''FROM {table('prompt_version')} v JOIN {table('prompt')} p ON p.id = v.prompt_id
@@ -190,31 +188,32 @@ def prompt_versions(user_id, prompt_id, *, version_id=None, page=1, size=20):
 
 
 def create_prompt(user_id, values):
+    # 同一事务写入提示词主表、初始版本 V1 和标签关联。
     category = values.get('category_id')
     tags = values.get('tag_ids', [])
     with transaction() as db:
         check_category(db, user_id, category, lock=True)
         check_tags(db, user_id, tags, lock=True)
-        sql = f'''INSERT INTO {table('prompt')} (user_id, category_id, title, description)
-                  VALUES (?, ?, ?, ?) RETURNING id'''
-        with query(db, sql, (user_id, category, values['title'], values.get('description', ''))) as rows:
+        params = (user_id, category, values['title'], values.get('description', ''))
+        with query(db, prompt_statement('create'), params) as rows:
             if not rows.next():
                 raise RuntimeError('提示词 INSERT 没有返回编号')
             prompt_id = rows.getInt(1)
         append_version(db, prompt_id, 1, values['content'], '初始版本')
-        attach_tags(db, prompt_id, tags)
+        attach_tags(db, user_id, prompt_id, tags)
         return prompt_detail(db, user_id, prompt_id)
 
 
 def lock_prompt(db, user_id, prompt_id):
-    with query(db, f'''SELECT title FROM {table('prompt')}
-                      WHERE user_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE''', (user_id, prompt_id)) as rows:
+    # 锁定当前用户的有效提示词，返回标题供生成记录自动命名。
+    with business_query(db, 'writes', 'lock_prompt', user_id, prompt_id) as rows:
         if not rows.next():
             raise ResourceNotFound
-        return rows.getString(1)
+        return rows.getString('title')
 
 
 def update_prompt(user_id, prompt_id, values):
+    # 按基准版本检查修改冲突。只改元数据时沿用原版本，正文改变才追加版本。
     with transaction() as db:
         # 和目录删除使用相同顺序，避免提示词行与目录行相互等待。
         if 'category_id' in values:
@@ -238,18 +237,20 @@ def update_prompt(user_id, prompt_id, values):
                 content_changed = True
 
         if 'tag_ids' in values:
-            execute(db, f'DELETE FROM {table("prompt_tag")} WHERE prompt_id = ?', (prompt_id,))
-            attach_tags(db, prompt_id, values['tag_ids'])
+            execute(db, directory_statement('tag', 'clear'), (user_id, prompt_id))
+            attach_tags(db, user_id, prompt_id, values['tag_ids'])
 
-        fields = [field for field in ('title', 'description', 'category_id') if field in values]
-        if fields or content_changed or 'tag_ids' in values:
-            assignments = ', '.join([*(field + ' = ?' for field in fields), 'updated_at = CURRENT_TIMESTAMP'])
-            execute(db, f'UPDATE {table("prompt")} SET {assignments} WHERE id = ? AND user_id = ?',
-                    (*(values[field] for field in fields), prompt_id, user_id))
+        if content_changed or values.keys() & {'title', 'description', 'category_id', 'tag_ids'}:
+            params = (values.get('title'), 'description' in values, values.get('description'),
+                      'category_id' in values, values.get('category_id'), user_id, prompt_id)
+            with query(db, prompt_statement('update'), params) as rows:
+                if not rows.next():
+                    raise ResourceNotFound
         return prompt_detail(db, user_id, prompt_id)
 
 
 def restore_version(user_id, prompt_id, source_id, base_version_no):
+    # 将历史正文复制为一个新版本，在同一事务中刷新提示词的更新时间。
     with transaction() as db:
         lock_prompt(db, user_id, prompt_id)
         params = (user_id, prompt_id, source_id, base_version_no)
@@ -273,39 +274,26 @@ def restore_version(user_id, prompt_id, source_id, base_version_no):
 
 
 def delete_prompt(user_id, prompt_id):
-    with transaction() as db:
-        sql = f'''UPDATE {table('prompt')} SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-                  WHERE id = ? AND user_id = ? AND deleted_at IS NULL RETURNING deleted_at'''
-        with query(db, sql, (prompt_id, user_id)) as rows:
-            if not rows.next():
-                raise ResourceNotFound
-            return {'id': prompt_id, 'deleted': True, 'deleted_at': timestamp(rows, 'deleted_at')}
+    # 通过删除时间标记软删除，历史版本和标签关联仍可供追溯。
+    with transaction() as db, query(db, prompt_statement('delete'), (user_id, prompt_id)) as rows:
+        if not rows.next():
+            raise ResourceNotFound
+        return {'id': prompt_id, 'deleted': True, 'deleted_at': timestamp(rows, 'deleted_at')}
 
 
 def set_favorite(user_id, prompt_id, enabled):
-    sql = f'''UPDATE {table('prompt')}
-              SET favorited_at = CASE WHEN CAST(? AS BOOLEAN)
-                                      THEN COALESCE(favorited_at, CURRENT_TIMESTAMP) ELSE NULL END
-              WHERE user_id = ? AND id = ? AND deleted_at IS NULL RETURNING favorited_at'''
-    with transaction() as db, query(db, sql, (enabled, user_id, prompt_id)) as rows:
+    # 星标操作只改星标时间，重复加星保留原值。
+    params = (enabled, user_id, prompt_id)
+    with transaction() as db, query(db, prompt_statement('favorite'), params) as rows:
         if not rows.next():
             raise ResourceNotFound
         favorited_at = timestamp(rows, 'favorited_at')
         return {'prompt_id': prompt_id, 'is_favorite': favorited_at is not None, 'favorited_at': favorited_at}
 
 
-def directory_rows(db, resource, source, params):
-    prompt_table = table('prompt')
-    if resource == 'category':
-        fields = 'd.id, d.name'
-        references = f'FROM {prompt_table} p WHERE p.category_id = d.id AND p.user_id = d.user_id'
-    else:
-        fields = 'd.id, d.name, d.color'
-        references = (f'FROM {table("prompt_tag")} pt JOIN {prompt_table} p ON p.id = pt.prompt_id'
-                      ' WHERE pt.tag_id = d.id AND p.user_id = d.user_id')
-    sql = f'''SELECT {fields}, (SELECT COUNT(*) {references}) AS referenced_prompt_count,
-                     (SELECT COUNT(*) {references} AND p.deleted_at IS NULL) AS prompt_count
-              {source}'''
+def directory_rows(db, resource, params):
+    # 同时返回全部引用数和未软删除提示词的引用数。
+    sql = directory_statement(resource, 'list')
     items = []
     with query(db, sql, params) as rows:
         while rows.next():
@@ -319,55 +307,45 @@ def directory_rows(db, resource, source, params):
 
 
 def list_directory(resource, user_id, page, size, keyword):
-    source = f'FROM {table(resource)} d WHERE d.user_id = ?'
-    params = (user_id,)
-    if keyword:
-        source += ' AND strpos(lower(d.name), lower(?)) > 0'
-        params += (keyword,)
     with transaction(snapshot=True) as db:
-        total = count(db, f'SELECT COUNT(*) {source}', params)
-        items = directory_rows(db, resource, source + ' ORDER BY d.name, d.id LIMIT ? OFFSET ?',
-                               (*params, size, (page - 1) * size))
+        total = count(db, directory_statement(resource, 'count'), (user_id, keyword))
+        items = directory_rows(db, resource, (user_id, None, keyword, size, (page - 1) * size))
     return {'items': items, 'page': page, 'page_size': size, 'total': total}
 
 
 def create_directory(resource, user_id, name, color):
-    with transaction() as db:
-        if resource == 'category':
-            sql = f'INSERT INTO {table(resource)} (user_id, name) VALUES (?, ?) RETURNING id'
-            params = (user_id, name)
-        else:
-            sql = f'INSERT INTO {table(resource)} (user_id, name, color) VALUES (?, ?, ?) RETURNING id'
-            params = (user_id, name, color)
-        with query(db, sql, params) as rows:
-            if not rows.next():
-                raise RuntimeError('目录 INSERT 没有返回编号')
-            result = {'id': rows.getInt(1), 'name': name, 'prompt_count': 0, 'referenced_prompt_count': 0}
-    if resource == 'tag':
-        result['color'] = color
+    params = (user_id, name) if resource == 'category' else (user_id, name, color)
+    with transaction() as db, query(db, directory_statement(resource, 'create'), params) as rows:
+        if not rows.next():
+            raise RuntimeError('目录 INSERT 没有返回编号')
+        result = {'id': rows.getInt('id'), 'name': name, 'prompt_count': 0, 'referenced_prompt_count': 0}
+        if resource == 'tag':
+            result['color'] = rows.getString('color')
     return result
 
 
 def update_directory(resource, user_id, item_id, values):
-    assignments = ', '.join(f'{field} = ?' for field in values)
+    if resource == 'category':
+        params = (values['name'], user_id, item_id)
+    else:
+        params = (values.get('name'), values.get('color'), user_id, item_id)
     with transaction() as db:
-        changed = execute(db, f'UPDATE {table(resource)} SET {assignments} WHERE user_id = ? AND id = ?',
-                          (*values.values(), user_id, item_id))
-        if not changed:
-            raise ResourceNotFound
-        return directory_rows(db, resource, f'FROM {table(resource)} d WHERE d.user_id = ? AND d.id = ?',
-                              (user_id, item_id))[0]
+        with query(db, directory_statement(resource, 'update'), params) as rows:
+            if not rows.next():
+                raise ResourceNotFound
+        return directory_rows(db, resource, (user_id, item_id, None, 1, 0))[0]
 
 
 def delete_directory(resource, user_id, item_id):
+    # 先解除提示词引用，再删除分类或标签，两个步骤一起提交。
+    params = (user_id, item_id)
     with transaction() as db:
         if resource == 'category':
             check_category(db, user_id, item_id, lock=True)
-            execute(db, f'UPDATE {table("prompt")} SET category_id = NULL WHERE user_id = ? AND category_id = ?',
-                    (user_id, item_id))
         else:
             check_tags(db, user_id, [item_id], lock=True)
-            execute(db, f'DELETE FROM {table("prompt_tag")} WHERE tag_id = ?', (item_id,))
-        if not execute(db, f'DELETE FROM {table(resource)} WHERE user_id = ? AND id = ?', (user_id, item_id)):
-            raise ResourceNotFound
+        execute(db, directory_statement(resource, 'unlink'), params)
+        with query(db, directory_statement(resource, 'delete'), params) as rows:
+            if not rows.next():
+                raise ResourceNotFound
         return {'id': item_id, 'deleted': True}

@@ -5,6 +5,7 @@ from .app import create_app
 
 
 def main():
+    # 用 Flask 测试客户端验证注册、重名校验、登录和退出流程。
     app = create_app({'TESTING': True, 'SECRET_KEY': token_hex(32), 'SESSION_COOKIE_SECURE': True})
     base = 'https://localhost'
     username = 'auth_test_' + token_hex(6)

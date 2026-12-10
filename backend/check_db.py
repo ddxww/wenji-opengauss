@@ -20,6 +20,7 @@ def server_information(connection):
 
 
 def verify_write_and_read():
+    # 提交测试表中的数据，用独立连接读回，最后删除本次创建的测试表。
     suffix = uuid4().hex
     table = f'"{database_schema()}"."wenji_probe_{suffix}"'
     payload = f'问迹读写测试 {suffix}'

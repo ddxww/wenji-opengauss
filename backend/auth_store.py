@@ -16,6 +16,7 @@ class UsernameConflict(Exception):
 
 
 def _user_row(rows):
+    # 将 JDBC 结果转换为接口需要的用户信息，注册时间使用北京时间。
     instant = rows.getTimestamp('created_at').toInstant()
     created_at = datetime.fromtimestamp(instant.getEpochSecond(), tz=BEIJING)
     created_at += timedelta(microseconds=instant.getNano() // 1000)
@@ -24,6 +25,7 @@ def _user_row(rows):
 
 
 def register_user(username, password_hash):
+    # 账号和默认 AI 模型在同一个事务中写入，任一步失败都回滚。
     schema = database_schema()
     with connect() as db:
         db.setAutoCommit(False)
@@ -58,6 +60,7 @@ def register_user(username, password_hash):
 
 
 def _find_user(column, value):
+    # 通过用户名或用户 ID 读取账号，密码哈希供登录验证使用。
     schema = database_schema()
     sql = f'SELECT id, username, created_at, password_hash FROM "{schema}".app_user WHERE {column} = ?'
     with connect() as db, closing(db.prepareStatement(sql)) as statement:
@@ -66,7 +69,7 @@ def _find_user(column, value):
         else:
             statement.setString(1, value)
         with closing(statement.executeQuery()) as rows:
-            if not rows.next():
+            if not rows.next():#不存在返回不存在
                 return None
             return _user_row(rows), rows.getString('password_hash')
 

@@ -27,6 +27,7 @@ def model_row(rows):
 
 
 def model_counts(db):
+    # 有效结果数用于展示，全部引用数用于判断模型能否删除或改名。
     if not generation_results_available(db):
         return '0 AS result_count, 0 AS referenced_result_count'
     return f'''(SELECT COUNT(*) FROM {table('generation_result')} r
@@ -47,6 +48,7 @@ def model_detail(db, user_id, model_id):
 
 
 def list_models(user_id, page, size, keyword, active):
+    # 在同一快照中计算总数并读取分页结果。
     source = f'FROM {table("ai_model")} m WHERE m.user_id = ?'
     params = [user_id]
     if keyword:
@@ -80,14 +82,15 @@ def create_model(user_id, values):
 
 
 def lock_model(db, user_id, model_id):
-    with query(db, f'SELECT is_active FROM {table("ai_model")} WHERE user_id = ? AND id = ? FOR UPDATE',
-               (user_id, model_id)) as rows:
+    # 锁住当前用户的模型，返回启用状态供登记或编辑生成结果时检查。
+    with business_query(db, 'writes', 'lock_model', user_id, model_id) as rows:
         if not rows.next():
             raise ResourceNotFound
-        return rows.getBoolean(1)
+        return rows.getBoolean('is_active')
 
 
 def edit_model(user_id, model_id, values):
+    # 模型被生成记录引用后仍可启停，但更改名称和服务商需要检查引用。
     with transaction() as db:
         lock_model(db, user_id, model_id)
         if values.keys() & {'name', 'provider'}:
@@ -102,6 +105,7 @@ def edit_model(user_id, model_id, values):
 
 
 def delete_model(user_id, model_id):
+    # 删除前锁定模型并检查生成记录引用，避免破坏历史追溯。
     with transaction() as db:
         lock_model(db, user_id, model_id)
         if generation_results_available(db):
@@ -118,6 +122,7 @@ def delete_model(user_id, model_id):
 
 
 def result_source():
+    # 从生成记录关联到具体版本、提示词和模型，按提示词归属限制可见结果。
     return f'''FROM {table('generation_result')} r
                JOIN {table('prompt_version')} v ON v.id = r.version_id
                JOIN {table('prompt')} p ON p.id = v.prompt_id
@@ -126,6 +131,7 @@ def result_source():
 
 
 def result_rows(db, source, params, *, detail=False):
+    # 列表返回文本预览，详情返回完整内容，两种查询共用结果组装。
     text_fields = 'r.input_text, r.output_text' if detail else '''substring(r.input_text, 1, 160) AS input_preview,
         substring(r.output_text, 1, 160) AS output_preview, substring(r.remark, 1, 160) AS remark_preview'''
     sql = f'''SELECT r.id, r.version_id, r.model_id, r.title, r.generated_at, r.created_at, r.rating, r.remark,
@@ -156,6 +162,7 @@ def result_detail(db, user_id, result_id):
 
 
 def result_version(db, user_id, version_id):
+    # 由版本 ID 查出所属提示词及版本号，供归属检查和自动命名使用。
     with business_query(db, 'writes', 'result_version', user_id, version_id) as rows:
         if not rows.next():
             raise ResourceNotFound
@@ -174,6 +181,7 @@ def check_result_content(values):
 
 
 def create_result(user_id, values):
+    # 锁定提示词和所选模型，确认模型已启用，再保存与具体版本关联的记录。
     check_result_content(values)
     version_id, model_id = values['version_id'], values['model_id']
     with transaction() as db:
@@ -202,6 +210,7 @@ def result_prompt_id(db, user_id, result_id):
 
 
 def edit_result(user_id, result_id, values):
+    # 先锁定现有记录，把请求中的字段合并到原值，再验证版本和模型。
     with transaction() as db:
         prompt_id = result_prompt_id(db, user_id, result_id)
         prompt_title = lock_prompt(db, user_id, prompt_id)
@@ -245,6 +254,7 @@ RESULT_SORTS = {'generated_desc': 'r.generated_at DESC, r.id DESC', 'generated_a
 
 
 def list_results(user_id, page, size, keyword, filters, sort):
+    # 分页前应用关键词、版本、模型和时间范围筛选。
     source = result_source()
     params = [user_id]
     if keyword:

@@ -18,6 +18,7 @@ def table(name):
 
 @contextmanager
 def transaction(*, snapshot=False):
+    # 列表查询可以选用同一快照对齐总数和当前页。写入成功后统一提交，出错时回滚。
     with connect() as db:
         isolation = jpype.JClass('java.sql.Connection')
         db.setTransactionIsolation(isolation.TRANSACTION_REPEATABLE_READ if snapshot else isolation.TRANSACTION_READ_COMMITTED)
@@ -32,6 +33,7 @@ def transaction(*, snapshot=False):
 
 @contextmanager
 def prepared(db, sql, params):
+    # 把参数绑定到 JDBC 的问号占位符，按值类型选择对应的绑定方法。
     with closing(db.prepareStatement(sql)) as statement:
         for index, value in enumerate(params, 1):
             if value is None:
@@ -52,8 +54,22 @@ def prepared(db, sql, params):
 
 @contextmanager
 def query(db, sql, params=()):
+    # 将查询结果集交给调用方读取，退出上下文时关闭结果集和语句。
     with prepared(db, sql, params) as statement, closing(statement.executeQuery()) as rows:
         yield rows
+
+
+@lru_cache(maxsize=4)
+def sql_file_statements(filename):
+    # 拆开交接文件中的语句，每条语句仍使用原文件的参数顺序。
+    path = Path(__file__).resolve().parents[1] / 'sql' / 'queries' / filename
+    sql = '\n'.join(line for line in path.read_text(encoding='utf-8').splitlines()
+                    if not line.lstrip().startswith('--'))
+    return tuple(part.strip() for part in sql.split(';') if part.strip())
+
+
+def schema_sql(sql):
+    return sql.replace('public.', f'"{database_schema()}".')
 
 
 @lru_cache(maxsize=2)
@@ -64,11 +80,11 @@ def business_statements(group):
 
 
 def business_query(db, group, name, *values):
+    # 从 SQL 文件读取指定语句，把每次出现的 $编号 转成 JDBC 占位符并对应绑定参数。
     sql = business_statements(group)[f'wenji_{name}']
     # The checked-in SQL also runs as PREPARE in DBeaver. JDBC binds each occurrence.
     params = [values[int(number) - 1] for number in re.findall(r'\$(\d+)', sql)]
-    sql = re.sub(r'\$\d+', '?', sql).replace('public.', f'"{database_schema()}".')
-    return query(db, sql, params)
+    return query(db, schema_sql(re.sub(r'\$\d+', '?', sql)), params)
 
 
 def execute(db, sql, params=()):
