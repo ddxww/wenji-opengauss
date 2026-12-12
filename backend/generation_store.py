@@ -132,7 +132,7 @@ def result_source():
 
 def result_rows(db, source, params, *, detail=False):
     # 列表返回文本预览，详情返回完整内容，两种查询共用结果组装。
-    text_fields = 'r.input_text, r.output_text' if detail else '''substring(r.input_text, 1, 160) AS input_preview,
+    text_fields = 'r.input_text, r.output_text, r.suggestion' if detail else '''substring(r.input_text, 1, 160) AS input_preview,
         substring(r.output_text, 1, 160) AS output_preview, substring(r.remark, 1, 160) AS remark_preview'''
     sql = f'''SELECT r.id, r.version_id, r.model_id, r.title, r.generated_at, r.created_at, r.rating, r.remark,
                      p.id AS prompt_id, p.title AS prompt_title, v.version_no,
@@ -150,6 +150,8 @@ def result_rows(db, source, params, *, detail=False):
                     'rating': float(rating) if rating is not None else None, 'remark': rows.getString('remark') or ''}
             for field in (('input_text', 'output_text') if detail else ('input_preview', 'output_preview', 'remark_preview')):
                 item[field] = rows.getString(field) or ''
+            if detail:
+                item['suggestion'] = rows.getString('suggestion')
             items.append(item)
     return items
 
@@ -192,10 +194,10 @@ def create_result(user_id, values):
         generated = values.get('generated_at') or datetime.now(CHINA_TIME)
         title = values.get('title') or result_title(prompt_title, version_no, generated)
         sql = f'''INSERT INTO {table('generation_result')}
-                  (version_id, model_id, title, input_text, output_text, rating, remark, generated_at)
-                  VALUES (?, ?, ?, ?, ?, CAST(? AS NUMERIC), ?, CAST(? AS TIMESTAMP WITH TIME ZONE)) RETURNING id'''
+                  (version_id, model_id, title, input_text, output_text, rating, remark, generated_at, suggestion)
+                  VALUES (?, ?, ?, ?, ?, CAST(? AS NUMERIC), ?, CAST(? AS TIMESTAMP WITH TIME ZONE), ?) RETURNING id'''
         params = (version_id, model_id, title, values['input_text'], values.get('output_text'), values.get('rating'),
-                  values.get('remark'), generated.isoformat())
+                  values.get('remark'), generated.isoformat(), values.get('suggestion'))
         with query(db, sql, params) as rows:
             rows.next()
             result_id = rows.getInt(1)
@@ -219,6 +221,7 @@ def edit_result(user_id, result_id, values):
                 raise ResourceNotFound
             old_model = rows.getInt('model_id')
             merged = {field: rows.getString(field) for field in ('title', 'input_text', 'output_text', 'rating', 'remark')}
+            merged['suggestion'] = rows.getString('suggestion')
             merged.update(version_id=rows.getInt('version_id'), model_id=old_model,
                           generated_at=datetime.fromisoformat(timestamp(rows, 'generated_at')))
         merged.update(values)
@@ -232,7 +235,7 @@ def edit_result(user_id, result_id, values):
         generated = merged['generated_at']
         title = merged['title'] or result_title(prompt_title, version_no, generated)
         params = (user_id, result_id, prompt_id, version_id, model_id, title, merged['input_text'],
-                  merged['output_text'], merged['rating'], merged['remark'], generated.isoformat())
+                  merged['output_text'], merged['rating'], merged['remark'], generated.isoformat(), merged['suggestion'])
         with business_query(db, 'writes', 'result_update', *params) as rows:
             if not rows.next():
                 raise ResourceNotFound

@@ -127,7 +127,10 @@ def text_value(value, name, limit, *, required=False, trim=False):
     except UnicodeEncodeError:
         raise InvalidField(name, '文本包含无效字符') from None
     value = value.strip() if trim else value
-    if len(value) > limit or (required and not value.strip()):
+    if limit is None:
+        if required and not value.strip():
+            raise InvalidField(name, '不能为空白')
+    elif len(value) > limit or (required and not value.strip()):
         raise InvalidField(name, f'最多 {limit} 个字符' + ('且不能为空白' if required else ''))
     return value
 
@@ -411,7 +414,8 @@ def datetime_value(value, field):
 
 def result_values(*, create):
     # 将时间、评分及空文本转换为数据层所需的值。
-    body = json_body({'version_id', 'model_id', 'title', 'input_text', 'output_text', 'rating', 'remark', 'generated_at'})
+    body = json_body({'version_id', 'model_id', 'title', 'input_text', 'output_text', 'rating', 'remark',
+                      'suggestion', 'generated_at'})
     for field in ('version_id', 'model_id'):
         if create or field in body:
             positive_id(body.get(field), field)
@@ -423,6 +427,8 @@ def result_values(*, create):
         if field in body:
             value = text_value(body[field], field, limit)
             body[field] = value if value.strip() else None
+    if body.get('suggestion') is not None:
+        body['suggestion'] = text_value(body['suggestion'], 'suggestion', None)
     rating = body.get('rating')
     if rating is not None:
         if type(rating) not in (int, float) or not 0 <= rating <= 5 or (rating * 2) % 1:

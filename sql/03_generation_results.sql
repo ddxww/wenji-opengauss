@@ -9,6 +9,7 @@ CREATE TABLE public.generation_result (
     remark VARCHAR(1000),
     generated_at TIMESTAMP WITH TIME ZONE NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    suggestion TEXT,
     CONSTRAINT ck_generation_result_information CHECK (
         rating IS NOT NULL OR COALESCE(output_text ~ '[^[:space:]]', FALSE)
         OR COALESCE(remark ~ '[^[:space:]]', FALSE)

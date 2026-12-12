@@ -85,7 +85,7 @@ WHERE p.user_id = $1 AND r.id = $2 AND p.deleted_at IS NULL;
 -- (user_id, result_id, prompt_id) 锁住当前结果，并读取 PATCH 要合并的原值。
 PREPARE wenji_lock_result (integer, integer, integer) AS
 SELECT r.id, r.version_id, r.model_id, r.title, r.input_text,
-       r.output_text, r.rating, r.remark, r.generated_at, r.created_at
+       r.output_text, r.rating, r.remark, r.generated_at, r.created_at, r.suggestion
 FROM public.generation_result AS r
 WHERE r.id = $2
   AND EXISTS (
@@ -107,11 +107,11 @@ JOIN public.prompt AS p ON p.id = v.prompt_id
 WHERE p.user_id = $1 AND v.id = $2 AND p.deleted_at IS NULL;
 
 -- (user_id, result_id, prompt_id, version_id, model_id, title,
---  input_text, output_text, rating, remark, generated_at)
+--  input_text, output_text, rating, remark, generated_at, suggestion)
 -- 传入合并后的字段。0 星保留，空白输出和备注转成 NULL，created_at 保持原值。
 PREPARE wenji_result_update (
     integer, integer, integer, integer, integer, text,
-    text, text, numeric, text, timestamp with time zone
+    text, text, numeric, text, timestamp with time zone, text
 ) AS
 UPDATE public.generation_result AS r
 SET version_id = $4,
@@ -121,7 +121,8 @@ SET version_id = $4,
     output_text = CASE WHEN $8 ~ '[^[:space:]]' THEN $8 END,
     rating = CAST($9 AS numeric),
     remark = CASE WHEN $10 ~ '[^[:space:]]' THEN $10 END,
-    generated_at = CAST($11 AS timestamp with time zone)
+    generated_at = CAST($11 AS timestamp with time zone),
+    suggestion = $12
 WHERE r.id = $2
   AND EXISTS (
       SELECT 1 FROM public.prompt AS p
@@ -140,7 +141,7 @@ WHERE r.id = $2
         AND (new_model.id = r.model_id OR new_model.is_active)
   )
 RETURNING r.id, r.version_id, r.model_id, r.title, r.input_text, r.output_text,
-          r.rating, r.remark, r.generated_at, r.created_at;
+          r.rating, r.remark, r.generated_at, r.created_at, r.suggestion;
 
 -- (user_id, result_id, prompt_id) 按结果主键物理删除，返回实际删除的 ID。
 PREPARE wenji_result_delete (integer, integer, integer) AS
