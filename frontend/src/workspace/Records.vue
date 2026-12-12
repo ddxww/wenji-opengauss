@@ -149,6 +149,7 @@ function openForm(record, entryVersion) {
     input_text: record?.input_text ?? '',
     output_text: record?.output_text ?? '',
     remark: record?.remark ?? '',
+    suggestion: record?.suggestion ?? '',
     rating: record?.rating ?? null,
     generated_at: record?.generated_at ? new Date(Date.parse(record.generated_at) + 8 * 3600000).toISOString().slice(0, 19) : '',
     prior_time: record?.generated_at ? new Date(Date.parse(record.generated_at) + 8 * 3600000).toISOString().slice(0, 19) : '',
@@ -209,14 +210,14 @@ function changeGenerationTime(event) {
 async function save() {
   if (!editor.value || saving.value || choicesBusy.value || versionBusy.value || choicesError.value || versionError.value) return
   formError.value = ''
-  const { id, title, prompt_id, version_id, model_id, input_text, output_text, remark, rating, generated_at, prior_time } = editor.value
+  const { id, title, prompt_id, version_id, model_id, input_text, output_text, remark, suggestion, rating, generated_at, prior_time } = editor.value
   if (!prompt_id) { formError.value = '请选择关联提示词。'; return }
   if (!versions.value.some(item => item.id === version_id)) { formError.value = '请选择实际使用的版本。'; return }
   if (!availableModels.value.some(item => item.id === model_id)) { formError.value = '请选择可用的 AI 模型。'; return }
   if (generated_at && !generationTimePattern.test(generated_at.slice(11))) { formError.value = '请输入有效的生成时刻，格式为 HH:mm 或 HH:mm:ss。'; return }
   if (!input_text.trim()) { formError.value = '请填写实际输入内容。'; return }
   if (!output_text.trim() && !remark.trim() && rating === null) { formError.value = '完整输出、评分和备注至少填写一项。'; return }
-  const payload = { title, version_id, model_id, input_text, output_text, remark, rating }
+  const payload = { title, version_id, model_id, input_text, output_text, remark, suggestion: suggestion.trim() ? suggestion : null, rating }
   if (generated_at && generated_at !== prior_time) payload.generated_at = generated_at + (generated_at.length === 16 ? ':00' : '') + '+08:00'
   saving.value = true
   try {
@@ -327,7 +328,11 @@ async function copy(text, label) {
             <article class="reading-card"><div class="reading-head"><div><span>实际输入</span><b>必填</b></div><button @click="copy(detail.input_text, '实际输入')"><Icon name="copy" :size="15" />复制</button></div><div class="reading-content pre-wrap">{{ detail.input_text }}</div></article>
             <article class="reading-card output-card"><div class="reading-head"><div><span>完整输出</span><b v-if="!detail.output_text" class="muted">未保存</b></div><button v-if="detail.output_text" @click="copy(detail.output_text, '完整输出')"><Icon name="copy" :size="15" />复制</button></div><OutputText v-if="detail.output_text" :text="detail.output_text" /><div v-else class="no-output">未保存完整输出</div></article>
           </div>
-          <aside class="record-side-card"><h2>记录信息</h2><dl><div><dt>星级评分</dt><dd>{{ ratingLabel(detail.rating) }}</dd></div><div><dt>关联提示词</dt><dd>{{ detail.prompt.title }}</dd></div><div><dt>使用版本</dt><dd>V{{ detail.version.version_no }}</dd></div><div><dt>AI 模型</dt><dd>{{ detail.model.name }}</dd></div><div><dt>生成时间</dt><dd>{{ dateLabel(detail.generated_at, true) }}</dd></div></dl><div class="record-note"><span>备注</span><p class="pre-wrap">{{ detail.remark || '暂无备注' }}</p></div></aside>
+          <aside class="record-side-card">
+            <h2>记录信息</h2><dl><div><dt>星级评分</dt><dd>{{ ratingLabel(detail.rating) }}</dd></div><div><dt>关联提示词</dt><dd>{{ detail.prompt.title }}</dd></div><div><dt>使用版本</dt><dd>V{{ detail.version.version_no }}</dd></div><div><dt>AI 模型</dt><dd>{{ detail.model.name }}</dd></div><div><dt>生成时间</dt><dd>{{ dateLabel(detail.generated_at, true) }}</dd></div></dl>
+            <div class="record-note"><span>备注</span><p class="pre-wrap">{{ detail.remark || '暂无备注' }}</p></div>
+            <div class="record-note"><span>建议</span><p class="pre-wrap">{{ detail.suggestion || '暂无建议' }}</p></div>
+          </aside>
         </section>
       </template>
     </LoadState>
@@ -356,7 +361,8 @@ async function copy(text, label) {
             <div v-for="star in 5" :key="star" class="rating-star"><Icon name="star" :size="25" /><span class="rating-fill" :style="{ width: editor.rating >= star ? '100%' : editor.rating >= star - 0.5 ? '50%' : '0%' }"><Icon name="star" :size="25" filled /></span><button type="button" :aria-label="star - 0.5 + ' 星'" :aria-pressed="editor.rating === star - 0.5" @click="editor.rating = star - 0.5"></button><button type="button" :aria-label="star + ' 星'" :aria-pressed="editor.rating === star" @click="editor.rating = star"></button></div>
           </div><button type="button" class="rating-zero" :class="{ active: editor.rating === 0 }" @click="editor.rating = 0">0 星</button><button type="button" class="rating-clear" @click="editor.rating = null">清除评分</button></div>
         </fieldset>
-        <label>备注（选填）<textarea v-model="editor.remark" maxlength="1000" rows="3" placeholder="记录主观感受、问题或后续修改建议" /></label>
+        <label class="result-field-wide">备注（选填）<textarea v-model="editor.remark" maxlength="1000" rows="3" placeholder="记录主观感受或遇到的问题" /></label>
+        <label class="result-field-wide">建议（选填）<textarea v-model="editor.suggestion" rows="3" placeholder="记录后续改进建议" /></label>
       </div>
       <p v-if="!addingModel && (formError || choicesError || versionError)" class="form-error result-save-error" role="alert">{{ formError || choicesError || versionError }}</p>
       <div class="modal-actions"><button type="button" :disabled="saving" @click="closeEditor">取消</button><button type="submit" :disabled="saving || choicesBusy || versionBusy">{{ saving ? '正在保存…' : choicesBusy || versionBusy ? '正在加载选项…' : editing ? '保存修改' : '保存记录' }}</button></div>

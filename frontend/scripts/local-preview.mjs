@@ -128,11 +128,15 @@ function saveResult(res, form, existing) {
     input_text: existing?.input_text,
     output_text: existing?.output_text ?? '',
     remark: existing?.remark ?? '',
+    suggestion: existing?.suggestion ?? null,
     rating: existing?.rating ?? null,
     generated_at: existing?.generated_at ?? new Date().toISOString(),
     ...form,
   }
   const errors = []
+  if (fields.suggestion !== null && typeof fields.suggestion !== 'string') {
+    errors.push({ field: 'suggestion', reason: '建议应为文本或空值。' })
+  }
   for (const [field, limit] of [['title', 100], ['input_text', 50000], ['output_text', 100000], ['remark', 1000]]) {
     if (typeof fields[field] !== 'string' || [...fields[field]].length > limit || (field === 'input_text' && !fields[field].trim())) {
       errors.push({ field, reason: field === 'input_text' ? '请输入 1 至 50000 个字符的实际输入。' : `请输入最多 ${limit} 个字符。` })
@@ -169,6 +173,7 @@ function saveResult(res, form, existing) {
     input_text: fields.input_text,
     output_text: fields.output_text.trim() ? fields.output_text : '',
     remark: fields.remark.trim() ? fields.remark : '',
+    suggestion: fields.suggestion?.trim() ? fields.suggestion : null,
     rating: fields.rating,
     input_preview: fields.input_text.slice(0, 160),
     output_preview: fields.output_text.trim() ? fields.output_text.slice(0, 160) : '',
